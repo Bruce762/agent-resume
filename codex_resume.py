@@ -336,15 +336,19 @@ def schedule(selected, seconds, prompt, codex, home, retry_quota=False):
 
 
 def run_resume(cmd, cwd, env):
-    quota_hit = False
+    failure = None
     with subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                           stderr=subprocess.PIPE, text=True, errors='replace') as proc:
         for line in proc.stderr:
             print(line, end='', file=sys.stderr, flush=True)
             normalized = line.lower().replace('’', "'").strip()
-            if normalized.startswith("error: you've hit your usage limit"):
-                quota_hit = True
-        return proc.wait(), quota_hit
+            if 'already has an active writer' in normalized and (
+                'thread-store conflict:' in normalized or normalized.startswith('error: thread/resume:')
+            ):
+                failure = 'thread_busy'
+            elif failure is None and normalized.startswith("error: you've hit your usage limit"):
+                failure = 'quota'
+        return proc.wait(), failure
 
 
 def notify_job(job, message):
@@ -382,8 +386,8 @@ def run_worker(manifest_path):
                 if not cwd.is_dir():
                     raise RuntimeError(f'專案目錄不存在：{cwd}')
                 cmd = [data['codex'], 'exec', 'resume', session['id'], data['prompt']]
-                returncode, quota_hit = run_resume(cmd, cwd, env)
-                if returncode and quota_hit and data.get('retry_quota'):
+                returncode, failure = run_resume(cmd, cwd, env)
+                if returncode and failure == 'quota' and data.get('retry_quota'):
                     try:
                         limits = read_rate_limits(data['codex'], env=env)
                         now = time.time()
@@ -398,7 +402,10 @@ def run_worker(manifest_path):
                     notify_job(job, f'「{session["title"]}」額度不足，會在 {date_text(target)} 再觸發。')
                     return 0
                 if returncode:
-                    reason = '額度不足' if quota_hit else f'Codex exit {returncode}'
+                    if failure == 'thread_busy':
+                        raise RuntimeError(f'「{session["title"]}」該對話正被另一個 Codex 程序使用。'
+                                           '請先退出開著該對話的 Codex 工作階段，再重新安排續跑。')
+                    reason = '額度不足' if failure == 'quota' else f'Codex exit {returncode}'
                     raise RuntimeError(f'{reason}，停止後續任務。')
                 completed += 1
                 set_status(job, 'running', completed=completed)

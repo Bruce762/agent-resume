@@ -24,6 +24,8 @@ python3 codex_resume.py
 
 輸入選項編號後按 Enter。選項 `5` 需要先備妥 systemd 範本，詳見[定期排程](#定期排程)。
 
+如果續跑的有遇到codex被佔用，可能是被vscode佔用。要用vscode中的reload windows來重置vscode
+
 ## 執行環境
 
 - Linux 或已啟用 systemd 的 WSL2。請用平常執行 Codex 的使用者帳號操作。
